@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -28,6 +29,8 @@ try:
     from transformers import AutoConfig, AutoModel, AutoTokenizer
 except ImportError:
     AutoConfig = AutoModel = AutoTokenizer = None
+
+logger = logging.getLogger(__name__)
 
 
 # ==================== CONSTANTS, HF HUB & TEXT PREPROCESSING ====================
@@ -57,8 +60,8 @@ def _load_dotenv_if_present(root: Path) -> None:
             val = val.strip().strip('"').strip("'")
             if key and key not in os.environ:
                 os.environ[key] = val
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.debug("Failed to read .env at %s: %s", env_path, exc)
 
 
 def _get_secret_or_env(key: str, default: str = "") -> str:
@@ -66,10 +69,11 @@ def _get_secret_or_env(key: str, default: str = "") -> str:
     try:
         import streamlit as st
 
-        if st.secrets.get(key):
-            return str(st.secrets[key]).strip()
-    except Exception:
-        pass
+        secrets = getattr(st, "secrets", None)
+        if secrets is not None and key in secrets and secrets[key]:
+            return str(secrets[key]).strip()
+    except (ImportError, RuntimeError, AttributeError, KeyError, TypeError) as exc:
+        logger.debug("Streamlit secrets unavailable for %s: %s", key, exc)
     return os.getenv(key, default).strip()
 
 
@@ -122,7 +126,10 @@ def ensure_artifact_file(
         try:
             local_path.write_bytes(src_path.read_bytes())
             return local_path
-        except OSError:
+        except OSError as exc:
+            logger.debug(
+                "Failed to copy downloaded artifact to %s: %s", local_path, exc
+            )
             return src_path
     return src_path
 

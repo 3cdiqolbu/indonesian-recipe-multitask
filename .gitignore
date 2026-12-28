@@ -21,3 +21,5 @@ artifacts/models/*.joblib
 artifacts/models/*.pkl
 artifacts/metrics/*.parquet
 '@ | Set-Content -Path .gitignore -Encoding ascii
+.ruff_cache/
+.pdm-python

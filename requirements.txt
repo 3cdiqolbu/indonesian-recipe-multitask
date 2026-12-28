@@ -7,4 +7,6 @@ joblib
 streamlit
 pandas
 numpy
+matplotlib
 plotly
+Pillow

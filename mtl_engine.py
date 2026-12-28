@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from typing import Any
 import joblib
 import numpy as np
 import torch
+from huggingface_hub import hf_hub_download
 from torch import nn
 
 # Optional transformers import (only required when loading IndoBERT / XLM-RoBERTa)
@@ -28,7 +30,10 @@ except ImportError:
     AutoConfig = AutoModel = AutoTokenizer = None
 
 
-# ==================== CONSTANTS & TEXT PREPROCESSING ====================
+# ==================== CONSTANTS, HF HUB & TEXT PREPROCESSING ====================
+DEFAULT_HF_REPO_ID = "3cdiqolbu/nusarasa-mtl-models"
+HF_MODELS_PREFIX = "models"
+
 TOKEN_RE = re.compile(r"\[[a-z]+\]|[a-z0-9]+")
 PAD_TOKEN, UNK_TOKEN = "<PAD>", "<UNK>"
 MAX_LEN = 256
@@ -37,10 +42,100 @@ UNIT_NOISE_RE = re.compile(r"\s+")
 HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 
+def _load_dotenv_if_present(root: Path) -> None:
+    """Muat .env lokal secara ringan tanpa mewajibkan python-dotenv."""
+    env_path = root / ".env"
+    if not env_path.exists():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+    except OSError:
+        pass
+
+
+def _get_secret_or_env(key: str, default: str = "") -> str:
+    """Ambil nilai dari Streamlit Secrets dulu, lalu fallback ke environment."""
+    try:
+        import streamlit as st
+
+        if st.secrets.get(key):
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return os.getenv(key, default).strip()
+
+
+def get_hf_token(root: Path | None = None) -> str | None:
+    if root is not None:
+        _load_dotenv_if_present(root)
+    token = _get_secret_or_env("HF_TOKEN", "")
+    return token or None
+
+
+def get_hf_repo_id(root: Path | None = None) -> str:
+    if root is not None:
+        _load_dotenv_if_present(root)
+    return _get_secret_or_env("HF_REPO_ID", DEFAULT_HF_REPO_ID) or DEFAULT_HF_REPO_ID
+
+
+def ensure_artifact_file(
+    relative_name: str,
+    target_dir: Path,
+    root: Path | None = None,
+    repo_prefix: str = HF_MODELS_PREFIX,
+) -> Path:
+    """Pastikan file artefak ada di lokal; jika belum ada, unduh dari Hugging Face Hub."""
+    target_dir = Path(target_dir)
+    local_path = target_dir / relative_name
+    if local_path.exists() and local_path.stat().st_size > 0:
+        return local_path
+
+    project_root = root or resolve_project_root()
+    repo_id = get_hf_repo_id(project_root)
+    token = get_hf_token(project_root)
+    repo_filename = (
+        f"{repo_prefix.strip('/')}/{relative_name}" if repo_prefix else relative_name
+    )
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    hf_cache_dir = project_root / "hf_cache" / "hub_downloads"
+    hf_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    downloaded_path = hf_hub_download(
+        repo_id=repo_id,
+        filename=repo_filename,
+        repo_type="model",
+        token=token,
+        cache_dir=str(hf_cache_dir),
+    )
+
+    src_path = Path(downloaded_path)
+    if src_path.exists() and src_path != local_path:
+        try:
+            local_path.write_bytes(src_path.read_bytes())
+            return local_path
+        except OSError:
+            return src_path
+    return src_path
+
+
 def resolve_project_root() -> Path:
     """Deteksi root proyek secara aman baik dijalankan dari root maupun subfolder."""
     cwd = Path.cwd()
-    for candidate in (cwd, cwd.parent, Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent):
+    for candidate in (
+        cwd,
+        cwd.parent,
+        Path(__file__).resolve().parent,
+        Path(__file__).resolve().parent.parent,
+    ):
         if (candidate / "artifacts").exists() or (candidate / "data_mtl").exists():
             return candidate
     return cwd
@@ -154,7 +249,11 @@ class MultiTaskBiLSTMAttention(nn.Module):
     def forward(self, input_ids: torch.Tensor, return_attn: bool = False):
         mask = input_ids != 0
         x = self.embedding(input_ids)
-        x = self.spatial_dropout(x.permute(0, 2, 1).unsqueeze(-1)).squeeze(-1).permute(0, 2, 1)
+        x = (
+            self.spatial_dropout(x.permute(0, 2, 1).unsqueeze(-1))
+            .squeeze(-1)
+            .permute(0, 2, 1)
+        )
         h, _ = self.lstm(x)
         h = self.enc_norm(h)
 
@@ -167,11 +266,16 @@ class MultiTaskBiLSTMAttention(nn.Module):
         logits_alg = self.head_alg(ctx_alg)
 
         if return_attn:
-            return logits_kat, logits_met, logits_alg, {
-                "kategori": w_kat,
-                "metode": w_met,
-                "alergen": w_alg,
-            }
+            return (
+                logits_kat,
+                logits_met,
+                logits_alg,
+                {
+                    "kategori": w_kat,
+                    "metode": w_met,
+                    "alergen": w_alg,
+                },
+            )
         return logits_kat, logits_met, logits_alg
 
 
@@ -189,7 +293,9 @@ class MultiTaskTransformerAttention(nn.Module):
     ):
         super().__init__()
         if AutoConfig is None or AutoModel is None:
-            raise ImportError("Package `transformers` diperlukan untuk model IndoBERT / XLM-RoBERTa.")
+            raise ImportError(
+                "Package `transformers` diperlukan untuk model IndoBERT / XLM-RoBERTa."
+            )
         self.model_name = model_name
         cfg = AutoConfig.from_pretrained(model_name)
         cfg.output_attentions = False
@@ -241,16 +347,23 @@ class MultiTaskTransformerAttention(nn.Module):
         logits_alg = self.head_alg(ctx_alg)
 
         if return_attn:
-            return logits_kat, logits_met, logits_alg, {
-                "kategori": w_kat,
-                "metode": w_met,
-                "alergen": w_alg,
-            }
+            return (
+                logits_kat,
+                logits_met,
+                logits_alg,
+                {
+                    "kategori": w_kat,
+                    "metode": w_met,
+                    "alergen": w_alg,
+                },
+            )
         return logits_kat, logits_met, logits_alg
 
 
 # ==================== XAI SUBWORD MERGING & HTML HIGHLIGHTER ====================
-def merge_subword_attention(tokens: list[str], weights: np.ndarray) -> list[tuple[str, float]]:
+def merge_subword_attention(
+    tokens: list[str], weights: np.ndarray
+) -> list[tuple[str, float]]:
     """Gabungkan sub-kata WordPiece (##) atau SentencePiece (▁) ke level kata utuh."""
     words: list[tuple[str, float]] = []
     special = {"[CLS]", "[SEP]", "[PAD]", "<s>", "</s>", "<pad>"}
@@ -271,11 +384,9 @@ def merge_subword_attention(tokens: list[str], weights: np.ndarray) -> list[tupl
         else:
             if has_sp:
                 if cur_word:
-                    cur_word += tok
-                    cur_w += float(w)
-                else:
-                    cur_word = tok
-                    cur_w = float(w)
+                    words.append((cur_word, cur_w))
+                cur_word = tok
+                cur_w = float(w)
             else:
                 if cur_word:
                     words.append((cur_word, cur_w))
@@ -295,7 +406,6 @@ def render_xai_highlight_html(
     if not word_weights:
         return "<p><em>Tidak ada token untuk divisualisasikan.</em></p>"
 
-    # Normalisasi terhadap nilai maksimum agar gradasi warna selalu kontras
     raw_vals = np.array([max(0.0, float(w)) for _, w in word_weights], dtype=np.float32)
     max_val = float(raw_vals.max()) if len(raw_vals) > 0 else 0.0
     if max_val <= 1e-12:
@@ -305,7 +415,14 @@ def render_xai_highlight_html(
     spans = []
     for word, w in word_weights:
         safe_word = html.escape(word)
-        if word.lower() in {"[judul]", "[bahan]", "[langkah]", "judul", "bahan", "langkah"} and word.startswith("["):
+        if word.lower() in {
+            "[judul]",
+            "[bahan]",
+            "[langkah]",
+            "judul",
+            "bahan",
+            "langkah",
+        } and word.startswith("["):
             spans.append(
                 f"<span style='display:inline-block;padding:2px 7px;margin:2px 4px 2px 0;"
                 f"border-radius:4px;background:#1F2937;color:#FFFFFF;font-weight:700;font-size:0.82rem;'>"
@@ -314,8 +431,7 @@ def render_xai_highlight_html(
             continue
 
         norm = min(1.0, max(0.0, float(w) / max_val))
-        # Gunakan akar kuadrat agar sinyal menengah tetap terlihat jelas
-        alpha = round(0.06 + 0.72 * (norm ** 0.65), 3) if norm > 0.03 else 0.0
+        alpha = round(0.06 + 0.72 * (norm**0.65), 3) if norm > 0.03 else 0.0
         text_color = "#FFFFFF" if alpha >= 0.55 else "#111827"
         bg_style = f"rgba({r},{g},{b},{alpha})" if alpha > 0 else "transparent"
         font_weight = "600" if norm >= 0.25 else "400"
@@ -347,9 +463,9 @@ class UnifiedMTLPredictor:
         self.model_key = model_key
         self.model_dir = Path(model_dir)
         self.data_dir = Path(data_dir)
+        self.project_root = resolve_project_root()
         self.device = torch.device(device)
 
-        # Load label_maps default
         label_maps_path = self.data_dir / "label_maps.json"
         if label_maps_path.exists():
             with open(label_maps_path, "r", encoding="utf-8") as f:
@@ -364,17 +480,24 @@ class UnifiedMTLPredictor:
         self.thresholds: dict[str, float] = {}
         self._load()
 
-        # Bangun daftar nama kelas
-        assert self.label_maps is not None, "label_maps.json tidak ditemukan di data_mtl/ maupun checkpoint."
-        self.cat_id2label = {int(k): v for k, v in self.label_maps["kategori"]["id2label"].items()}
-        self.met_id2label = {int(k): v for k, v in self.label_maps["metode"]["id2label"].items()}
+        assert self.label_maps is not None, (
+            "label_maps.json tidak ditemukan di data_mtl/ maupun checkpoint."
+        )
+        self.cat_id2label = {
+            int(k): v for k, v in self.label_maps["kategori"]["id2label"].items()
+        }
+        self.met_id2label = {
+            int(k): v for k, v in self.label_maps["metode"]["id2label"].items()
+        }
         self.cat_names = [self.cat_id2label[i] for i in range(len(self.cat_id2label))]
         self.met_names = [self.met_id2label[i] for i in range(len(self.met_id2label))]
         self.allergen_names = self.label_maps["alergen"]["labels"]
 
     def _load(self):
         if self.model_key == "tfidf":
-            path = self.model_dir / "tfidf_baseline.joblib"
+            path = ensure_artifact_file(
+                "tfidf_baseline.joblib", self.model_dir, self.project_root
+            )
             if not path.exists():
                 raise FileNotFoundError(f"Model Baseline tidak ditemukan: {path}")
             bundle = joblib.load(path)
@@ -383,10 +506,16 @@ class UnifiedMTLPredictor:
             return
 
         if self.model_key == "bilstm":
-            ckpt_path = self.model_dir / "bilstm_mtl_best.pt"
-            vocab_path = self.model_dir / "bilstm_vocab.json"
+            ckpt_path = ensure_artifact_file(
+                "bilstm_mtl_best.pt", self.model_dir, self.project_root
+            )
+            vocab_path = ensure_artifact_file(
+                "bilstm_vocab.json", self.model_dir, self.project_root
+            )
             if not ckpt_path.exists() or not vocab_path.exists():
-                raise FileNotFoundError(f"Artefak BiLSTM tidak lengkap di {self.model_dir}")
+                raise FileNotFoundError(
+                    f"Artefak BiLSTM tidak lengkap di {self.model_dir}"
+                )
             with open(vocab_path, "r", encoding="utf-8") as f:
                 vdata = json.load(f)
             self.token2id = vdata["token2id"]
@@ -396,30 +525,71 @@ class UnifiedMTLPredictor:
             self.model = MultiTaskBiLSTMAttention(**ckpt["config"]).to(self.device)
             self.model.load_state_dict(ckpt["model_state_dict"])
             self.model.eval()
-            self.thresholds = ckpt.get("thresholds", {a: 0.5 for a in ("telur", "kacang", "seafood", "dairy", "gluten", "kedelai")})
+            self.thresholds = ckpt.get(
+                "thresholds",
+                {
+                    a: 0.5
+                    for a in (
+                        "telur",
+                        "kacang",
+                        "seafood",
+                        "dairy",
+                        "gluten",
+                        "kedelai",
+                    )
+                },
+            )
             if "label_maps" in ckpt:
                 self.label_maps = ckpt["label_maps"]
             return
 
         if self.model_key in ("indobert", "xlmr"):
-            ckpt_path = self.model_dir / f"{self.model_key}_mtl_best.pt"
+            ckpt_path = ensure_artifact_file(
+                f"{self.model_key}_mtl_best.pt",
+                self.model_dir,
+                self.project_root,
+            )
             if not ckpt_path.exists():
-                raise FileNotFoundError(f"Checkpoint Transformer tidak ditemukan: {ckpt_path}")
+                raise FileNotFoundError(
+                    f"Checkpoint Transformer tidak ditemukan: {ckpt_path}"
+                )
             ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=False)
             cfg = dict(ckpt["config"])
             cfg["use_gradient_checkpointing"] = False
-            self.tokenizer = AutoTokenizer.from_pretrained(cfg["model_name"])
+            hf_token = get_hf_token(self.project_root)
+            self.tokenizer = AutoTokenizer.from_pretrained(
+                cfg["model_name"], token=hf_token
+            )
             self.model = MultiTaskTransformerAttention(**cfg).to(self.device)
             self.model.load_state_dict(ckpt["model_state_dict"], strict=True)
             self.model.eval()
-            self.thresholds = ckpt.get("thresholds", {a: 0.5 for a in ("telur", "kacang", "seafood", "dairy", "gluten", "kedelai")})
+            self.thresholds = ckpt.get(
+                "thresholds",
+                {
+                    a: 0.5
+                    for a in (
+                        "telur",
+                        "kacang",
+                        "seafood",
+                        "dairy",
+                        "gluten",
+                        "kedelai",
+                    )
+                },
+            )
             if "label_maps" in ckpt:
                 self.label_maps = ckpt["label_maps"]
             return
 
         raise ValueError(f"Unknown model_key: {self.model_key}")
 
-    def _tfidf_explain(self, text: str, kat_idx: int, met_idx: int, top_alg_idx: int) -> dict[str, list[tuple[str, float]]]:
+    def _tfidf_explain(
+        self,
+        text: str,
+        kat_idx: int,
+        met_idx: int,
+        top_alg_idx: int,
+    ) -> dict[str, list[tuple[str, float]]]:
         """Hitung kontribusi linear (tfidf_val * coef) untuk XAI Baseline TF-IDF."""
         vec = self.model["tfidf"]
         x = vec.transform([text])
@@ -434,8 +604,7 @@ class UnifiedMTLPredictor:
                 if sc > 0:
                     scores[feat_names[col]] = sc
             toks = tokenize_bilstm(text)
-            seq_w = [(t, scores.get(t, 0.0)) for t in toks]
-            return seq_w
+            return [(t, scores.get(t, 0.0)) for t in toks]
 
         kat_w = _contrib(self.model["clf_kat"].coef_[kat_idx])
         met_w = _contrib(self.model["clf_met"].coef_[met_idx])
@@ -472,7 +641,9 @@ class UnifiedMTLPredictor:
             ids = [self.token2id.get(t, unk_id) for t in tokens]
             inp = torch.zeros((1, self.max_len), dtype=torch.long, device=self.device)
             if ids:
-                inp[0, : len(ids)] = torch.tensor(ids, dtype=torch.long, device=self.device)
+                inp[0, : len(ids)] = torch.tensor(
+                    ids, dtype=torch.long, device=self.device
+                )
             lk, lm, la, attn = self.model(inp, return_attn=True)
             kat_probs = torch.softmax(lk.float(), dim=1).squeeze(0).cpu().numpy()
             met_probs = torch.softmax(lm.float(), dim=1).squeeze(0).cpu().numpy()
@@ -480,15 +651,24 @@ class UnifiedMTLPredictor:
             kat_idx = int(np.argmax(kat_probs))
             met_idx = int(np.argmax(met_probs))
             word_attns = {
-                hk: list(zip(tokens, attn[hk].squeeze(0).cpu().numpy()[: len(tokens)].tolist()))
+                hk: list(
+                    zip(
+                        tokens,
+                        attn[hk].squeeze(0).cpu().numpy()[: len(tokens)].tolist(),
+                    )
+                )
                 for hk in ("kategori", "metode", "alergen")
             }
 
         else:  # indobert / xlmr
-            enc = self.tokenizer(text, truncation=True, max_length=self.max_len, return_tensors="pt")
+            enc = self.tokenizer(
+                text, truncation=True, max_length=self.max_len, return_tensors="pt"
+            )
             input_ids = enc["input_ids"].to(self.device)
             attention_mask = enc["attention_mask"].to(self.device)
-            raw_tokens = self.tokenizer.convert_ids_to_tokens(enc["input_ids"][0].tolist())
+            raw_tokens = self.tokenizer.convert_ids_to_tokens(
+                enc["input_ids"][0].tolist()
+            )
             lk, lm, la, attn = self.model(input_ids, attention_mask, return_attn=True)
             kat_probs = torch.softmax(lk.float(), dim=1).squeeze(0).cpu().numpy()
             met_probs = torch.softmax(lm.float(), dim=1).squeeze(0).cpu().numpy()
@@ -500,17 +680,18 @@ class UnifiedMTLPredictor:
                 w = attn[hk].squeeze(0).cpu().numpy()[: len(raw_tokens)]
                 word_attns[hk] = merge_subword_attention(raw_tokens, w)
 
-        # Susun output terstruktur
         allergen_results = []
         for j, name in enumerate(self.allergen_names):
             prob = float(alg_probs[j])
             th = float(self.thresholds.get(name, 0.50))
-            allergen_results.append({
-                "alergen": name,
-                "probabilitas": prob,
-                "threshold": th,
-                "terdeteksi": prob >= th,
-            })
+            allergen_results.append(
+                {
+                    "alergen": name,
+                    "probabilitas": prob,
+                    "threshold": th,
+                    "terdeteksi": prob >= th,
+                }
+            )
 
         top_tokens = {}
         for hk in ("kategori", "metode", "alergen"):
@@ -519,7 +700,6 @@ class UnifiedMTLPredictor:
                 for wd, wt in word_attns[hk]
                 if any(ch.isalnum() for ch in wd) and not wd.startswith("[")
             ]
-            # Agregasi bobot token yang muncul berulang untuk ringkasan bar chart
             agg: dict[str, float] = {}
             for wd, wt in cleaned:
                 agg[wd] = agg.get(wd, 0.0) + wt
@@ -530,12 +710,18 @@ class UnifiedMTLPredictor:
             "kategori": {
                 "label": self.cat_names[kat_idx],
                 "confidence": float(kat_probs[kat_idx]),
-                "probs": {self.cat_names[i]: float(kat_probs[i]) for i in range(len(self.cat_names))},
+                "probs": {
+                    self.cat_names[i]: float(kat_probs[i])
+                    for i in range(len(self.cat_names))
+                },
             },
             "metode": {
                 "label": self.met_names[met_idx],
                 "confidence": float(met_probs[met_idx]),
-                "probs": {self.met_names[i]: float(met_probs[i]) for i in range(len(self.met_names))},
+                "probs": {
+                    self.met_names[i]: float(met_probs[i])
+                    for i in range(len(self.met_names))
+                },
             },
             "alergen": allergen_results,
             "xai_word_weights": word_attns,

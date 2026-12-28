@@ -1,0 +1,10 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+transformers
+huggingface_hub
+scikit-learn
+joblib
+streamlit
+pandas
+numpy
+plotly

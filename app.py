@@ -42,6 +42,16 @@ except ImportError:
 
 
 try:
+    from huggingface_hub.utils import HfHubHTTPError
+except ImportError:
+    HfHubHTTPError = RuntimeError  # type: ignore[misc, assignment]
+
+try:
+    from requests.exceptions import RequestException
+except ImportError:
+    RequestException = OSError  # type: ignore[misc, assignment]
+
+try:
     import plotly.graph_objects as go
 
     HAS_PLOTLY = True
@@ -55,11 +65,7 @@ for _path in (THIS_DIR, THIS_DIR / "src"):
     if _path.exists() and str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from mtl_engine import (
-    UnifiedMTLPredictor,
-    get_hf_token,
-    resolve_project_root,
-)
+from mtl_engine import UnifiedMTLPredictor, get_hf_token, resolve_project_root
 from nusantara_data import (
     ISLAND_GROUPS,
     PROVINCES_38,
@@ -74,6 +80,17 @@ DATA_DIR = ROOT_DIR / "data_mtl"
 MODEL_DIR = ROOT_DIR / "artifacts" / "models"
 METRICS_DIR = ROOT_DIR / "artifacts" / "metrics"
 FIG_DIR = ROOT_DIR / "artifacts" / "figures"
+
+MODEL_EXCEPTIONS = (
+    FileNotFoundError,
+    OSError,
+    ValueError,
+    KeyError,
+    RuntimeError,
+    ImportError,
+    HfHubHTTPError,
+    RequestException,
+)
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
 MIME_MAP = {
@@ -245,20 +262,18 @@ def render_model_availability_notice(selected_key: str, context: str = "live") -
     if info["file"].exists():
         return
     if has_hf_hub_fallback():
-        msg = (
+        st.info(
             f"Checkpoint `{info['artifact']}` belum ada di `{MODEL_DIR}` — "
             "akan diunduh otomatis dari Hugging Face Hub (`3cdiqolbu/nusarasa-mtl-models`) saat inferensi."
         )
-        st.info(msg)
+    elif context == "batch":
+        st.error(
+            "File model belum ditemukan di `artifacts/models/` dan `HF_TOKEN` belum diatur di Secrets."
+        )
     else:
-        if context == "batch":
-            st.error(
-                "File model belum ditemukan di `artifacts/models/` dan `HF_TOKEN` belum diatur di Secrets."
-            )
-        else:
-            st.error(
-                f"Belum ada file model di `{MODEL_DIR}` dan `HF_TOKEN` belum diatur di Secrets."
-            )
+        st.error(
+            f"Belum ada file model di `{MODEL_DIR}` dan `HF_TOKEN` belum diatur di Secrets."
+        )
 
 
 # ==================== ZERO-LEAK HTML & ASSET HELPERS ====================
@@ -797,7 +812,7 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
             background-color: var(--brand) !important;
             border-color: var(--brand) !important;
         }}
-        [data-testid="stSlider"] div[role="slider"] {{
+        [data-baseweb="slider"] div[role="slider"] {{
             background-color: var(--brand) !important;
             border-color: var(--brand) !important;
         }}
@@ -1431,7 +1446,7 @@ def render_prediksi_live_page(
                     "infer_ms": infer_ms,
                     "ablation_mode": ablation_mode,
                 }
-            except Exception as exc:
+            except MODEL_EXCEPTIONS as exc:
                 st.error(f"Gagal memuat atau menjalankan model: {exc}")
 
     if "last_live_pred" in st.session_state:
@@ -1828,7 +1843,7 @@ def render_batch_query_page(
                         "model_short": MODEL_REGISTRY[selected_key]["short"],
                         "model_key": selected_key,
                     }
-                except Exception as exc:
+                except MODEL_EXCEPTIONS as exc:
                     st.error(f"Gagal memproses batch: {exc}")
 
     if "last_batch" in st.session_state:

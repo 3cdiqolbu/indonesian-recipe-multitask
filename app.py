@@ -18,6 +18,7 @@ import gc
 import html
 import io
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -54,7 +55,11 @@ for _path in (THIS_DIR, THIS_DIR / "src"):
     if _path.exists() and str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from mtl_engine import UnifiedMTLPredictor, resolve_project_root
+from mtl_engine import (
+    UnifiedMTLPredictor,
+    get_hf_token,
+    resolve_project_root,
+)
 from nusantara_data import (
     ISLAND_GROUPS,
     PROVINCES_38,
@@ -157,7 +162,6 @@ st.set_page_config(
 )
 
 # ==================== MONOCHROME 1-COLOR DESIGN TOKENS ====================
-# Satu warna aksen tegas: Deep Botanical Green (#234C32) + gradasi tonalnya
 MONO_RAMP = ["#183523", "#234C32", "#4B785B", "#95B3A0"]
 NAV_PAGES = ["Beranda", "Prediksi Live", "Batch Query", "Benchmark", "About"]
 
@@ -168,6 +172,7 @@ MODEL_REGISTRY = {
         "full_label": "IndoBERT-base-p1 (MTL)",
         "meta": "Composite F1: 0.9706 • Multi-Task",
         "file": MODEL_DIR / "indobert_mtl_best.pt",
+        "artifact": "indobert_mtl_best.pt",
     },
     "bilstm": {
         "short": "BiLSTM",
@@ -175,6 +180,7 @@ MODEL_REGISTRY = {
         "full_label": "BiLSTM + Attention (Scratch)",
         "meta": "Composite F1: 0.9703 • 4.16M Params",
         "file": MODEL_DIR / "bilstm_mtl_best.pt",
+        "artifact": "bilstm_mtl_best.pt",
     },
     "xlmr": {
         "short": "XLM-R",
@@ -182,6 +188,7 @@ MODEL_REGISTRY = {
         "full_label": "XLM-RoBERTa-base (MTL)",
         "meta": "Best Metode: 0.9175 • Multi-Task",
         "file": MODEL_DIR / "xlmr_mtl_best.pt",
+        "artifact": "xlmr_mtl_best.pt",
     },
     "tfidf": {
         "short": "TF-IDF",
@@ -189,6 +196,7 @@ MODEL_REGISTRY = {
         "full_label": "Baseline TF-IDF + LogReg",
         "meta": "Baseline Klasik • F1: 0.9025",
         "file": MODEL_DIR / "tfidf_baseline.joblib",
+        "artifact": "tfidf_baseline.joblib",
     },
 }
 
@@ -213,6 +221,44 @@ LIVE_PRESETS["Macaroni Schotel Panggang (Umum / Fusion • Dairy, Gluten, Telur)
         "Tuang ke loyang, taburi keju mozzarella, lalu panggang di oven suhu 180 C selama 30 menit."
     ),
 }
+
+
+# ==================== ARTIFACT & HF HUB HELPERS ====================
+def is_cloud_env() -> bool:
+    return Path("/mount/src").exists() or bool(os.getenv("STREAMLIT_SHARING_MODE"))
+
+
+def has_hf_hub_fallback() -> bool:
+    return bool(get_hf_token(ROOT_DIR))
+
+
+def get_selectable_model_keys() -> list[str]:
+    """Di Streamlit Cloud CPU/RAM terbatas, hindari memuat XLM-R (1.12 GB) secara default."""
+    keys = list(MODEL_REGISTRY.keys())
+    if is_cloud_env() and not torch.cuda.is_available():
+        return [k for k in keys if k != "xlmr"]
+    return keys
+
+
+def render_model_availability_notice(selected_key: str, context: str = "live") -> None:
+    info = MODEL_REGISTRY[selected_key]
+    if info["file"].exists():
+        return
+    if has_hf_hub_fallback():
+        msg = (
+            f"Checkpoint `{info['artifact']}` belum ada di `{MODEL_DIR}` — "
+            "akan diunduh otomatis dari Hugging Face Hub (`3cdiqolbu/nusarasa-mtl-models`) saat inferensi."
+        )
+        st.info(msg)
+    else:
+        if context == "batch":
+            st.error(
+                "File model belum ditemukan di `artifacts/models/` dan `HF_TOKEN` belum diatur di Secrets."
+            )
+        else:
+            st.error(
+                f"Belum ada file model di `{MODEL_DIR}` dan `HF_TOKEN` belum diatur di Secrets."
+            )
 
 
 # ==================== ZERO-LEAK HTML & ASSET HELPERS ====================
@@ -301,7 +347,7 @@ def render_image_file(img_path: Path, caption: str | None = None) -> None:
 
 def format_size(path: Path) -> str:
     if not path.exists():
-        return "belum ada"
+        return "HF Hub" if has_hf_hub_fallback() else "belum ada"
     mb = path.stat().st_size / (1024**2)
     return f"{mb / 1024:.2f} GB" if mb >= 1024 else f"{mb:.0f} MB"
 
@@ -370,7 +416,6 @@ def build_plotly_indonesia_map(
 
     fig = go.Figure()
 
-    # 37 Provinsi Lainnya (Muted Sage-Green)
     if others:
         fig.add_trace(
             go.Scattergeo(
@@ -397,7 +442,6 @@ def build_plotly_indonesia_map(
             )
         )
 
-    # Provinsi Aktif (Deep Botanical Green #183523 + Halo ring)
     if active_p is not None:
         fig.add_trace(
             go.Scattergeo(
@@ -572,9 +616,13 @@ def init_session_state() -> None:
         if k not in st.session_state:
             st.session_state[k] = v
 
-    if "model_key" not in st.session_state:
-        avail = [k for k, v in MODEL_REGISTRY.items() if v["file"].exists()]
-        st.session_state["model_key"] = avail[0] if avail else "indobert"
+    selectable = get_selectable_model_keys()
+    if (
+        "model_key" not in st.session_state
+        or st.session_state["model_key"] not in selectable
+    ):
+        avail = [k for k in selectable if MODEL_REGISTRY[k]["file"].exists()]
+        st.session_state["model_key"] = avail[0] if avail else selectable[0]
 
     qp = st.query_params
     if "region" in qp and qp["region"] in PROVINCES_38:
@@ -672,12 +720,12 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
         :root {{
-            --brand: #234C32;          /* Deep Botanical Green — 1 Warna Utama Tegas */
+            --brand: #234C32;
             --brand-dark: #183523;
             --brand-mid: #3D6B4E;
             --brand-soft: #EEF4EF;
             --brand-border: #C5D7CA;
-            --bg: #FAF8F5;             /* Warm Cream */
+            --bg: #FAF8F5;
             --surface: rgba(255, 255, 255, 0.92);
             --border: #E4E0D8;
             --border-strong: #D0CAC0;
@@ -693,7 +741,6 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
         }}
         {app_bg_css}
 
-        /* Sembunyikan UI bawaan Streamlit (Deploy, Toolbar, Footer) agar tampilan super clean */
         #MainMenu, footer,
         [data-testid="stDecoration"],
         [data-testid="stAppDeployButton"],
@@ -712,7 +759,6 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
             max-width: 1360px !important;
         }}
 
-        /* Sidebar Settings-Only */
         [data-testid="stSidebar"] {{
             background-color: rgba(250, 248, 245, 0.97) !important;
             border-right: 1px solid var(--border) !important;
@@ -721,7 +767,6 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
         [data-testid="stSidebar"] .block-container {{ padding-top: 1.1rem !important; }}
         {sidebar_hide_css}
 
-        /* Garis Aksen Atas Minimalis 1-Warna */
         .nr-topbar-line {{
             height: 3px;
             width: 100%;
@@ -741,7 +786,6 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
             transform-origin: center;
         }}
 
-        /* Override Radio, Checkbox, Toggle, Slider agar 100% Deep Botanical Green (tanpa merah bawaan) */
         div[role="radiogroup"] label[data-baseweb="radio"] > div:first-child {{
             border-color: var(--brand) !important;
         }}
@@ -753,12 +797,11 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
             background-color: var(--brand) !important;
             border-color: var(--brand) !important;
         }}
-        [data-baseweb="slider"] div[role="slider"] {{
+        [data-testid="stSlider"] div[role="slider"] {{
             background-color: var(--brand) !important;
             border-color: var(--brand) !important;
         }}
 
-        /* Tombol Primary (1-Warna Tegas) & Secondary (Bersih Netral) */
         .stButton > button[kind="primary"] {{
             background-color: var(--brand) !important;
             color: #FFFFFF !important;
@@ -790,7 +833,6 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
             border-color: var(--brand-border) !important;
         }}
 
-        /* Input & Bordered Containers */
         .stTextInput input, .stTextArea textarea, .stSelectbox [data-baseweb="select"] > div {{
             background-color: rgba(250, 248, 245, 0.96) !important;
             border: 1px solid var(--border-strong) !important;
@@ -809,7 +851,6 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
             backdrop-filter: blur(8px);
         }}
 
-        /* Cards & Banners */
         .nr-card {{
             background: var(--surface);
             backdrop-filter: blur(8px);
@@ -847,7 +888,6 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
             font-variant-numeric: tabular-nums;
         }}
 
-        /* Hierarki Pill Minimalis 1-Warna (Netral • Soft Brand • Solid Brand untuk Alergen/Prioritas) */
         .nr-pill-neutral {{
             display: inline-flex; align-items: center; gap: 5px;
             padding: 4px 11px; border-radius: 999px;
@@ -868,7 +908,6 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
             letter-spacing: 0.02em;
         }}
 
-        /* Clean Monochrome Table */
         .nr-table {{ width: 100%; border-collapse: collapse; font-size: 13.5px; }}
         .nr-table th {{
             text-align: left; padding: 11px 14px; font-size: 11.5px; font-weight: 700;
@@ -882,7 +921,7 @@ def inject_global_css(is_welcome: bool, bg_uri: str | None = None) -> None:
     )
 
 
-# ==================== SCREEN 0: WELCOME PAGE (CLEAN 1-COLOR) ====================
+# ==================== SCREEN 0: WELCOME PAGE ====================
 def render_landing_page() -> None:
     bg_uri = (
         file_to_data_uri(str(UI_ASSETS["welcome_bg"]))
@@ -893,7 +932,6 @@ def render_landing_page() -> None:
 
     render_html('<div class="nr-topbar-line"></div>')
 
-    # Clean 2-Part Top Bar (Brand Left + Quiet "Tentang Sistem" Right — Tanpa Pill Sistem yang Bertumpuk)
     t_left, _, t_right = st.columns([1.8, 2.2, 0.85], vertical_alignment="center")
     with t_left:
         render_html(
@@ -912,7 +950,6 @@ def render_landing_page() -> None:
 
     render_html('<div style="height:30px;"></div>')
 
-    # Asymmetric Hero: Left Story + GO CTA | Right Clean Preview Anchored Lower so Tumpeng Artwork Shines
     col_l, col_r = st.columns([1.28, 1.0], gap="large")
 
     with col_l:
@@ -964,7 +1001,6 @@ def render_landing_page() -> None:
             "</div></div>"
         )
 
-    # Bottom 4-Stat Strip (Uniform 1-Color Monochrome)
     render_html('<div style="height:36px;"></div>')
     render_html(
         '<div style="background:rgba(255,255,255,0.94);backdrop-filter:blur(8px);border:1px solid #E4E0D8;border-radius:16px;display:grid;grid-template-columns:repeat(4,1fr);overflow:hidden;box-shadow:0 4px 16px rgba(23,32,26,0.05);">'
@@ -976,9 +1012,15 @@ def render_landing_page() -> None:
     )
 
 
-# ==================== GLOBAL SHELL: CLEAN SETTINGS SIDEBAR + 2-ZONE TOP NAVBAR ====================
+# ==================== GLOBAL SHELL ====================
 def render_settings_sidebar() -> tuple[str, str, bool, list[str]]:
-    available_keys = [k for k, v in MODEL_REGISTRY.items() if v["file"].exists()]
+    selectable_keys = get_selectable_model_keys()
+    hf_ready = has_hf_hub_fallback()
+    available_keys = (
+        selectable_keys
+        if hf_ready
+        else [k for k in selectable_keys if MODEL_REGISTRY[k]["file"].exists()]
+    )
 
     with st.sidebar:
         render_html(
@@ -987,13 +1029,10 @@ def render_settings_sidebar() -> tuple[str, str, bool, list[str]]:
             '<div style="font-size:11.5px;color:#6E7871;margin-top:2px;">Konfigurasi model &amp; perangkat inferensi</div></div>'
         )
 
-        # Control 1: Model Aktif
         render_html(
             '<div style="font-size:12px;font-weight:700;color:#49544D;margin-bottom:4px;">Model Aktif</div>'
         )
-        model_options = (
-            available_keys if available_keys else list(MODEL_REGISTRY.keys())
-        )
+        model_options = available_keys if available_keys else selectable_keys
         cur_idx = (
             model_options.index(st.session_state["model_key"])
             if st.session_state["model_key"] in model_options
@@ -1013,7 +1052,6 @@ def render_settings_sidebar() -> tuple[str, str, bool, list[str]]:
             f"{MODEL_REGISTRY[selected_key]['meta']}</div>"
         )
 
-        # Control 2: Perangkat Inferensi
         render_html(
             '<div style="font-size:12px;font-weight:700;color:#49544D;margin-bottom:4px;">Perangkat Inferensi</div>'
         )
@@ -1046,7 +1084,6 @@ def render_settings_sidebar() -> tuple[str, str, bool, list[str]]:
             '<hr style="border:none;border-top:1px solid #E4E0D8;margin:6px 0 12px 0;" />'
         )
 
-        # Control 3: Mode Ablation
         ablation = st.toggle(
             "Mode Ablation (Bahan Saja)",
             value=st.session_state["ablation_mode"],
@@ -1058,13 +1095,12 @@ def render_settings_sidebar() -> tuple[str, str, bool, list[str]]:
             "Uji ketahanan model hanya dari daftar bahan tanpa judul.</div>"
         )
 
-        # Status Artefak Model dirapikan dalam expander agar sidebar tetap minimalis
         with st.expander("Status Artefak Model", expanded=False):
             rows = []
             for k, info in MODEL_REGISTRY.items():
                 exists = info["file"].exists()
-                dot = "#234C32" if exists else "#9CA3AF"
-                icon = "✓" if exists else "–"
+                dot = "#234C32" if (exists or hf_ready) else "#9CA3AF"
+                icon = "✓" if exists else ("↓" if hf_ready else "–")
                 sz = format_size(info["file"])
                 rows.append(
                     f'<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:12px;">'
@@ -1086,7 +1122,6 @@ def render_settings_sidebar() -> tuple[str, str, bool, list[str]]:
 
 
 def render_top_navbar() -> None:
-    """Header 2-zona ultra-bersih (Brand di kiri + 5 Navigasi di kanan, tanpa pill sistem yang mengganggu)."""
     render_html('<div class="nr-topbar-line"></div>')
 
     c_brand, c_nav = st.columns([1.65, 3.35], vertical_alignment="center")
@@ -1117,7 +1152,7 @@ def render_top_navbar() -> None:
     )
 
 
-# ==================== PAGE 1: BERANDA (PETA 38 PROVINSI + TOP-K MASAKAN KHAS) ====================
+# ==================== PAGE 1: BERANDA ====================
 def render_beranda_page() -> None:
     render_html(
         '<div class="nr-banner">'
@@ -1257,7 +1292,6 @@ def render_beranda_page() -> None:
                 st.session_state["active_page"] = "Prediksi Live"
                 st.rerun()
 
-    # Section 2: 6 Allergen Awareness Cards (Minimalist Numbered 01–06)
     render_html('<div style="height:26px;"></div>')
     render_html(
         '<div style="margin-bottom:12px;">'
@@ -1274,7 +1308,6 @@ def render_beranda_page() -> None:
         "</div>"
     )
 
-    # Section 3: How Multi-Task AI Works
     render_html('<div style="height:22px;"></div>')
     render_html(
         '<div style="margin-bottom:12px;">'
@@ -1289,7 +1322,7 @@ def render_beranda_page() -> None:
     )
 
 
-# ==================== PAGE 2: PREDIKSI LIVE + ORIGIN MAP + XAI ====================
+# ==================== PAGE 2: PREDIKSI LIVE ====================
 def render_prediksi_live_page(
     selected_key: str, device_str: str, ablation_mode: bool, available_keys: list[str]
 ) -> None:
@@ -1366,35 +1399,40 @@ def render_prediksi_live_page(
 
     if should_run:
         if not available_keys:
-            st.error(f"Belum ada file model di `{MODEL_DIR}`.")
+            st.error(
+                f"Belum ada file model di `{MODEL_DIR}` dan `HF_TOKEN` belum diatur di Secrets."
+            )
         elif not (title_val.strip() or ing_val.strip() or stp_val.strip()):
             st.warning("Mohon isi minimal daftar bahan atau judul resep.")
         else:
-            with st.spinner(
-                f"Memuat {MODEL_REGISTRY[selected_key]['short']} & menjalankan inferensi + XAI..."
-            ):
-                predictor = load_predictor(selected_key, device_str)
-                t0 = time.perf_counter()
-                out = predictor.predict(
-                    title=title_val,
-                    ingredients=ing_val,
-                    steps=stp_val,
-                    bahan_only=ablation_mode,
-                )
-                infer_ms = (time.perf_counter() - t0) * 1000.0
-                origin_info = detect_culinary_origin(
-                    title="" if ablation_mode else title_val,
-                    ingredients=ing_val,
-                    steps="" if ablation_mode else stp_val,
-                )
-            st.session_state["last_live_pred"] = {
-                "out": out,
-                "origin": origin_info,
-                "model_label": MODEL_REGISTRY[selected_key]["full_label"],
-                "device": device_str.upper(),
-                "infer_ms": infer_ms,
-                "ablation_mode": ablation_mode,
-            }
+            try:
+                with st.spinner(
+                    f"Memuat {MODEL_REGISTRY[selected_key]['short']} & menjalankan inferensi + XAI..."
+                ):
+                    predictor = load_predictor(selected_key, device_str)
+                    t0 = time.perf_counter()
+                    out = predictor.predict(
+                        title=title_val,
+                        ingredients=ing_val,
+                        steps=stp_val,
+                        bahan_only=ablation_mode,
+                    )
+                    infer_ms = (time.perf_counter() - t0) * 1000.0
+                    origin_info = detect_culinary_origin(
+                        title="" if ablation_mode else title_val,
+                        ingredients=ing_val,
+                        steps="" if ablation_mode else stp_val,
+                    )
+                st.session_state["last_live_pred"] = {
+                    "out": out,
+                    "origin": origin_info,
+                    "model_label": MODEL_REGISTRY[selected_key]["full_label"],
+                    "device": device_str.upper(),
+                    "infer_ms": infer_ms,
+                    "ablation_mode": ablation_mode,
+                }
+            except Exception as exc:
+                st.error(f"Gagal memuat atau menjalankan model: {exc}")
 
     if "last_live_pred" in st.session_state:
         lp = st.session_state["last_live_pred"]
@@ -1414,7 +1452,6 @@ def render_prediksi_live_page(
             f'<span class="nr-mono" style="font-size:11.5px;color:#234C32;font-weight:700;">3 HEAD + ASAL DAERAH</span></div>'
         )
 
-        # ---- 3 MONOCHROME RESULT CARDS ----
         r1, r2, r3 = st.columns(3, gap="medium")
 
         with r1:
@@ -1506,7 +1543,6 @@ def render_prediksi_live_page(
                 f"{''.join(alg_rows)}</div></div>"
             )
 
-        # ---- PETA DAERAH ASAL MASAKAN NUSANTARA ----
         render_html('<div style="height:16px;"></div>')
         with st.container(border=True):
             if origin["found"]:
@@ -1571,7 +1607,6 @@ def render_prediksi_live_page(
                     '<span class="nr-pill-neutral">Resep Umum</span></div>'
                 )
 
-        # ---- EXPLAINABLE AI (XAI) EVIDENCE CARD ----
         render_html('<div style="height:16px;"></div>')
         with st.container(border=True):
             xh1, xh2 = st.columns([2.2, 1.3], vertical_alignment="center")
@@ -1640,6 +1675,8 @@ def render_prediksi_live_page(
         with st.expander("Lihat Teks Terstruktur yang Masuk ke Model"):
             st.code(out["structured_input"], language="text")
 
+    render_model_availability_notice(selected_key, context="live")
+
 
 # ==================== PAGE 3: BATCH QUERY (CSV) ====================
 def render_batch_query_page(
@@ -1693,7 +1730,9 @@ def render_batch_query_page(
 
     if run_batch:
         if not available_keys:
-            st.error("File model belum ditemukan di `artifacts/models/`.")
+            st.error(
+                "File model belum ditemukan di `artifacts/models/` dan `HF_TOKEN` belum diatur di Secrets."
+            )
         elif batch_df is None:
             st.warning(
                 "Unggah berkas CSV atau centang opsi sampel `gold_test_300.csv` terlebih dahulu."
@@ -1729,63 +1768,68 @@ def render_batch_query_page(
                     "Kolom judul (`title_clean`/`title`) dan bahan (`ing_clean`/`ingredients`) wajib ada."
                 )
             else:
-                predictor = load_predictor(selected_key, device_str)
-                sub = batch_df.iloc[: min(row_limit, len(batch_df))].copy()
-                t0 = time.perf_counter()
-                prog = st.progress(0.0, text=f"Memproses 0/{len(sub)} resep...")
-                records = []
-                alg_counts: dict[str, int] = {}
+                try:
+                    predictor = load_predictor(selected_key, device_str)
+                    sub = batch_df.iloc[: min(row_limit, len(batch_df))].copy()
+                    t0 = time.perf_counter()
+                    prog = st.progress(0.0, text=f"Memproses 0/{len(sub)} resep...")
+                    records = []
+                    alg_counts: dict[str, int] = {}
 
-                for idx, (_, row) in enumerate(sub.iterrows(), start=1):
-                    t_str = str(row[t_col])
-                    i_str = str(row[i_col])
-                    s_str = str(row[s_col]) if s_col else ""
-                    res = predictor.predict(
-                        title=t_str,
-                        ingredients=i_str,
-                        steps=s_str,
-                        bahan_only=ablation_mode,
-                    )
-                    orig = detect_culinary_origin(t_str, i_str, s_str)
-                    algs = [
-                        a["alergen"].upper() for a in res["alergen"] if a["terdeteksi"]
-                    ]
-                    for a in algs:
-                        alg_counts[a] = alg_counts.get(a, 0) + 1
-                    records.append(
-                        {
-                            "Judul": t_str,
-                            "Asal_Daerah": orig["province"]["name"]
-                            if orig["found"]
-                            else "Umum",
-                            "Kategori": res["kategori"]["label"],
-                            "Metode": res["metode"]["label"],
-                            "Confidence": float(
-                                np.mean(
-                                    [
-                                        res["kategori"]["confidence"],
-                                        res["metode"]["confidence"],
-                                    ]
-                                )
-                            ),
-                            "Alergen_List": algs,
-                            "Alergen": ", ".join(algs) if algs else "Aman",
-                        }
-                    )
-                    prog.progress(
-                        idx / len(sub), text=f"Memproses {idx}/{len(sub)} resep..."
-                    )
+                    for idx, (_, row) in enumerate(sub.iterrows(), start=1):
+                        t_str = str(row[t_col])
+                        i_str = str(row[i_col])
+                        s_str = str(row[s_col]) if s_col else ""
+                        res = predictor.predict(
+                            title=t_str,
+                            ingredients=i_str,
+                            steps=s_str,
+                            bahan_only=ablation_mode,
+                        )
+                        orig = detect_culinary_origin(t_str, i_str, s_str)
+                        algs = [
+                            a["alergen"].upper()
+                            for a in res["alergen"]
+                            if a["terdeteksi"]
+                        ]
+                        for a in algs:
+                            alg_counts[a] = alg_counts.get(a, 0) + 1
+                        records.append(
+                            {
+                                "Judul": t_str,
+                                "Asal_Daerah": orig["province"]["name"]
+                                if orig["found"]
+                                else "Umum",
+                                "Kategori": res["kategori"]["label"],
+                                "Metode": res["metode"]["label"],
+                                "Confidence": float(
+                                    np.mean(
+                                        [
+                                            res["kategori"]["confidence"],
+                                            res["metode"]["confidence"],
+                                        ]
+                                    )
+                                ),
+                                "Alergen_List": algs,
+                                "Alergen": ", ".join(algs) if algs else "Aman",
+                            }
+                        )
+                        prog.progress(
+                            idx / len(sub), text=f"Memproses {idx}/{len(sub)} resep..."
+                        )
 
-                elapsed = time.perf_counter() - t0
-                prog.empty()
-                st.session_state["last_batch"] = {
-                    "records": records,
-                    "alg_counts": alg_counts,
-                    "elapsed": elapsed,
-                    "source": source_name,
-                    "model_short": MODEL_REGISTRY[selected_key]["short"],
-                    "model_key": selected_key,
-                }
+                    elapsed = time.perf_counter() - t0
+                    prog.empty()
+                    st.session_state["last_batch"] = {
+                        "records": records,
+                        "alg_counts": alg_counts,
+                        "elapsed": elapsed,
+                        "source": source_name,
+                        "model_short": MODEL_REGISTRY[selected_key]["short"],
+                        "model_key": selected_key,
+                    }
+                except Exception as exc:
+                    st.error(f"Gagal memproses batch: {exc}")
 
     if "last_batch" in st.session_state:
         lb = st.session_state["last_batch"]
@@ -1855,8 +1899,10 @@ def render_batch_query_page(
             f"<span>▲ Alergen Terdeteksi • ✓ Aman Bebas 6 Alergen</span></div></div>"
         )
 
+    render_model_availability_notice(selected_key, context="batch")
 
-# ==================== PAGE 4: BENCHMARK 4 MODEL & ABLATION STUDY ====================
+
+# ==================== PAGE 4: BENCHMARK ====================
 def render_benchmark_page() -> None:
     comp_df, metric_jsons, histories = load_benchmark_artifacts()
 
@@ -1956,7 +2002,6 @@ def render_benchmark_page() -> None:
     best_h2 = df_full.sort_values("H2 Metode F1", ascending=False).iloc[0]
     best_h3 = df_full.sort_values("H3 Alergen Macro-F1", ascending=False).iloc[0]
 
-    # 1. 4 Equal KPI Highlight Cards (Uniform 1-Color)
     render_html(
         f'<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px;">'
         f'<div class="nr-card" style="border-top:3px solid #234C32;padding:16px 18px;"><div style="font-size:12px;font-weight:600;color:#6E7871;margin-bottom:6px;">Best Composite F1</div><div class="nr-mono" style="font-size:1.55rem;font-weight:800;color:#234C32;">{best_comp["Composite Macro-F1"]:.4f}</div><div class="nr-mono" style="font-size:12px;color:#49544D;margin-top:4px;">{html.escape(best_comp["Model"].split(" (")[0])}</div></div>'
@@ -1966,7 +2011,6 @@ def render_benchmark_page() -> None:
         "</div>"
     )
 
-    # 2. Official 4-Model Comparison Table
     max_comp, max_h1 = (
         df_full["Composite Macro-F1"].max(),
         df_full["H1 Kategori F1"].max(),
@@ -2019,7 +2063,6 @@ def render_benchmark_page() -> None:
         f"</tr></thead><tbody>{''.join(comp_rows)}</tbody></table></div></div>"
     )
 
-    # 3. Charts Row (Monochrome Tonal Ramp Bar Chart + Monochrome Heatmap)
     c_bar, c_heat = st.columns([1.08, 1.0], gap="large")
     with c_bar:
         groups_svg = []
@@ -2154,7 +2197,6 @@ def render_benchmark_page() -> None:
             + f"</tr></thead><tbody>{''.join(heat_rows)}</tbody></table></div></div>"
         )
 
-    # 4. Ablation Study Section (Monochrome)
     render_html('<div style="height:18px;"></div>')
     if not df_abl.empty:
         merged_abl = df_full[["Model", "H1 Kategori F1", "H3 Alergen Macro-F1"]].merge(

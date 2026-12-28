@@ -1,0 +1,9 @@
+Model,Input Mode,Composite Macro-F1,H1 Kategori Acc,H1 Kategori F1,H2 Metode Acc,H2 Metode F1,H3 Alergen Macro-F1,H3 Alergen PR-AUC,H3 Hamming Loss,H3 Exact Match
+Baseline TF-IDF + LogReg,input_full,0.9025,0.9113,0.9035,0.8345,0.836,0.9681,0.9908,0.0118,0.9334
+BiLSTM + Attention (Scratch),input_full,0.9703,0.9993,0.9991,0.9132,0.9124,0.9994,0.9996,0.0001,0.9991
+IndoBERT-base-p1 (MTL),input_full,0.9706,0.9988,0.9987,0.9149,0.9149,0.9983,0.9996,0.0005,0.9968
+XLM-RoBERTa-base (MTL),input_full,0.9698,0.9952,0.9949,0.9186,0.9175,0.9969,0.9994,0.001,0.994
+Baseline TF-IDF + LogReg,input_bahan_only (Ablation),0.7252,0.6798,0.6606,0.5306,0.524,0.991,0.9994,0.004,0.9764
+BiLSTM + Attention (Scratch),input_bahan_only (Ablation),0.5165,0.4262,0.1494,0.4385,0.4006,0.9994,0.9992,0.0001,0.9991
+IndoBERT-base-p1 (MTL),input_bahan_only (Ablation),0.5117,0.4528,0.2149,0.4068,0.3404,0.9799,0.9966,0.009,0.9485
+XLM-RoBERTa-base (MTL),input_bahan_only (Ablation),0.5767,0.4955,0.3133,0.4576,0.4234,0.9933,0.9988,0.0034,0.9799

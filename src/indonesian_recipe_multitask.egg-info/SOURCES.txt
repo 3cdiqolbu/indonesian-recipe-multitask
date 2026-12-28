@@ -1,0 +1,7 @@
+pyproject.toml
+src/__init__.py
+src/indonesian_recipe_multitask.egg-info/PKG-INFO
+src/indonesian_recipe_multitask.egg-info/SOURCES.txt
+src/indonesian_recipe_multitask.egg-info/dependency_links.txt
+src/indonesian_recipe_multitask.egg-info/requires.txt
+src/indonesian_recipe_multitask.egg-info/top_level.txt

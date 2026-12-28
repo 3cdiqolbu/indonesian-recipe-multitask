@@ -1,0 +1,103 @@
+{
+  "dataset_source": "https://huggingface.co/datasets/junwatu/indonesian-recipes",
+  "counts": {
+    "raw": 69915,
+    "after_cleaning": 69818,
+    "labeled_mtl": 68505,
+    "train": 54804,
+    "val": 6850,
+    "test": 6851
+  },
+  "token_length_stats": {
+    "indobenchmark/indobert-base-p1": {
+      "p50": 146,
+      "p90": 188,
+      "p95": 201,
+      "p99": 237
+    },
+    "xlm-roberta-base": {
+      "p50": 178,
+      "p90": 230,
+      "p95": 245,
+      "p99": 288
+    }
+  },
+  "kategori": {
+    "id2label": {
+      "0": "Hidangan Berkuah & Sayur",
+      "1": "Kudapan, Mi & Olahan Nasi",
+      "2": "Lauk Utama (Gurih / Manis / Panggang)",
+      "3": "Olahan Pedas & Sambal"
+    },
+    "label2id": {
+      "Hidangan Berkuah & Sayur": 0,
+      "Kudapan, Mi & Olahan Nasi": 1,
+      "Lauk Utama (Gurih / Manis / Panggang)": 2,
+      "Olahan Pedas & Sambal": 3
+    },
+    "class_weights": [
+      0.8333,
+      1.6762,
+      0.5867,
+      2.0045
+    ],
+    "distribution": {
+      "Lauk Utama (Gurih / Manis / Panggang)": 29191,
+      "Hidangan Berkuah & Sayur": 20552,
+      "Kudapan, Mi & Olahan Nasi": 10217,
+      "Olahan Pedas & Sambal": 8545
+    }
+  },
+  "metode": {
+    "id2label": {
+      "0": "Goreng",
+      "1": "Kukus / Bakar / Panggang",
+      "2": "Rebus / Kuah",
+      "3": "Tumis / Oseng"
+    },
+    "label2id": {
+      "Goreng": 0,
+      "Kukus / Bakar / Panggang": 1,
+      "Rebus / Kuah": 2,
+      "Tumis / Oseng": 3
+    },
+    "class_weights": [
+      1.0797,
+      1.5327,
+      0.8107,
+      0.8418
+    ],
+    "distribution": {
+      "Rebus / Kuah": 21124,
+      "Tumis / Oseng": 20345,
+      "Goreng": 15862,
+      "Kukus / Bakar / Panggang": 11174
+    }
+  },
+  "alergen": {
+    "labels": [
+      "telur",
+      "kacang",
+      "seafood",
+      "dairy",
+      "gluten",
+      "kedelai"
+    ],
+    "pos_weights": [
+      2.2306,
+      8.4702,
+      1.9012,
+      8.5878,
+      6.6746,
+      1.0
+    ],
+    "positive_counts": {
+      "telur": 21250,
+      "kacang": 7210,
+      "seafood": 23606,
+      "dairy": 7125,
+      "gluten": 8878,
+      "kedelai": 35010
+    }
+  }
+}

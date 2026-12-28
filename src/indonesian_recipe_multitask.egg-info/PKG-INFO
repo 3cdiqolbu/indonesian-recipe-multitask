@@ -1,0 +1,23 @@
+Metadata-Version: 2.4
+Name: indonesian-recipe-multitask
+Version: 0.1.0
+Summary: Default template for PDM package
+Author-email: Tricahyo Diqolbu <3c.diqolbu@gmail.com>
+License-Expression: MIT
+Requires-Python: ==3.11.*
+Description-Content-Type: text/markdown
+Requires-Dist: torch>=2.6.0
+Requires-Dist: transformers>=5.27.1
+Requires-Dist: datasets>=5.2.0
+Requires-Dist: sentencepiece>=0.2.3
+Requires-Dist: pyarrow>=27.0.0
+Requires-Dist: pandas>=3.1.2
+Requires-Dist: numpy>=2.4.6
+Requires-Dist: scikit-learn>=1.9.1
+Requires-Dist: matplotlib>=3.11.2
+Requires-Dist: seaborn>=0.13.2
+Requires-Dist: plotly>=7.2.0
+Requires-Dist: python-dotenv>=1.2.5
+Requires-Dist: ipykernel>=7.4.0
+Requires-Dist: lime>=0.2.0.1
+Requires-Dist: streamlit>=1.59.1

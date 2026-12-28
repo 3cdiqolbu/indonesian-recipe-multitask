@@ -1,0 +1,23 @@
+@'
+# Environment & secrets
+.env
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Cache & dataset mentah/olahan berukuran besar
+hf_cache/
+data_raw/
+data_mtl/*.parquet
+data_mtl/*.csv
+
+# Bobot model besar (disimpan di Hugging Face Hub)
+artifacts/models/*.pt
+artifacts/models/*.pth
+artifacts/models/*.bin
+artifacts/models/*.safetensors
+artifacts/models/*.joblib
+artifacts/models/*.pkl
+artifacts/metrics/*.parquet
+'@ | Set-Content -Path .gitignore -Encoding ascii

@@ -1,0 +1,125 @@
+{
+  "model": "Multi-Task BiLSTM + Task-Specific Attention",
+  "best_epoch": 7,
+  "trainable_params": 4156046,
+  "test_input_full": {
+    "composite_macro_f1": 0.9703,
+    "head1_kategori": {
+      "accuracy": 0.9993,
+      "macro_f1": 0.9991,
+      "weighted_f1": 0.9993
+    },
+    "head2_metode": {
+      "accuracy": 0.9132,
+      "macro_f1": 0.9124,
+      "weighted_f1": 0.9131
+    },
+    "head3_alergen": {
+      "macro_f1": 0.9994,
+      "micro_f1": 0.9997,
+      "macro_pr_auc": 0.9996,
+      "hamming_loss": 0.0001,
+      "exact_match": 0.9991,
+      "per_label": {
+        "telur": {
+          "f1": 1.0,
+          "pr_auc": 1.0,
+          "threshold": 0.2
+        },
+        "kacang": {
+          "f1": 0.9986,
+          "pr_auc": 0.9984,
+          "threshold": 0.2
+        },
+        "seafood": {
+          "f1": 0.9998,
+          "pr_auc": 1.0,
+          "threshold": 0.64
+        },
+        "dairy": {
+          "f1": 1.0,
+          "pr_auc": 1.0,
+          "threshold": 0.2
+        },
+        "gluten": {
+          "f1": 0.9983,
+          "pr_auc": 0.9992,
+          "threshold": 0.2
+        },
+        "kedelai": {
+          "f1": 1.0,
+          "pr_auc": 1.0,
+          "threshold": 0.34
+        }
+      }
+    },
+    "thresholds": {
+      "telur": 0.2,
+      "kacang": 0.2,
+      "seafood": 0.64,
+      "dairy": 0.2,
+      "gluten": 0.2,
+      "kedelai": 0.34
+    }
+  },
+  "test_ablation_bahan_only": {
+    "composite_macro_f1": 0.5165,
+    "head1_kategori": {
+      "accuracy": 0.4262,
+      "macro_f1": 0.1494,
+      "weighted_f1": 0.2547
+    },
+    "head2_metode": {
+      "accuracy": 0.4385,
+      "macro_f1": 0.4006,
+      "weighted_f1": 0.4054
+    },
+    "head3_alergen": {
+      "macro_f1": 0.9994,
+      "micro_f1": 0.9997,
+      "macro_pr_auc": 0.9992,
+      "hamming_loss": 0.0001,
+      "exact_match": 0.9991,
+      "per_label": {
+        "telur": {
+          "f1": 1.0,
+          "pr_auc": 1.0,
+          "threshold": 0.2
+        },
+        "kacang": {
+          "f1": 0.9986,
+          "pr_auc": 0.9986,
+          "threshold": 0.2
+        },
+        "seafood": {
+          "f1": 1.0,
+          "pr_auc": 1.0,
+          "threshold": 0.64
+        },
+        "dairy": {
+          "f1": 0.9993,
+          "pr_auc": 1.0,
+          "threshold": 0.2
+        },
+        "gluten": {
+          "f1": 0.9983,
+          "pr_auc": 0.9968,
+          "threshold": 0.2
+        },
+        "kedelai": {
+          "f1": 1.0,
+          "pr_auc": 1.0,
+          "threshold": 0.34
+        }
+      }
+    },
+    "thresholds": {
+      "telur": 0.2,
+      "kacang": 0.2,
+      "seafood": 0.64,
+      "dairy": 0.2,
+      "gluten": 0.2,
+      "kedelai": 0.34
+    }
+  }
+}
